@@ -1,7 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import type React from "react";
-
 import { useState, useRef, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,32 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Send, Bot, User, Waves, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
+
+// Recharts imports
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  ResponsiveContainer,
+  Legend,
+  AreaChart,
+  Area,
+  RadarChart,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  Radar,
+  ScatterChart,
+  Scatter,
+} from "recharts";
 
 interface ArgoFloat {
   id: string;
@@ -24,10 +50,21 @@ interface ChatInterfaceProps {
   selectedFloat?: ArgoFloat | null;
 }
 
+interface ToolCall {
+  name: string;
+  input: string;
+  output: string;
+}
+
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  response?: string;
+  data?: any;
+  visualization?: string;
+  reasons?: string;
+  tools_called?: ToolCall[];
 }
 
 export function ChatInterface({ selectedFloat }: ChatInterfaceProps) {
@@ -64,20 +101,17 @@ export function ChatInterface({ selectedFloat }: ChatInterfaceProps) {
       return;
     }
 
-    let messageToSend = input;
-
-    // If there's a selected float, prepend context to the message
+    let query = input;
     if (selectedFloat) {
-      messageToSend = `Context: Selected ARGO Float: Platform ${
+      query = `Context: Selected ARGO Float: Platform ${
         selectedFloat.platform
       } at ${selectedFloat.lat.toFixed(2)}, ${selectedFloat.lng.toFixed(
         2
-      )} (Cycle ${selectedFloat.cycle}, Date: ${selectedFloat.date})
-
-User question: ${input}`;
+      )} (Cycle ${selectedFloat.cycle}, Date: ${
+        selectedFloat.date
+      })\n\nUser question: ${input}`;
     }
 
-    // Add user message to chat
     const userMessage: Message = {
       id: Date.now().toString(),
       role: "user",
@@ -89,62 +123,33 @@ User question: ${input}`;
     setIsLoading(true);
 
     try {
-      // Send request to chat API
-      const response = await fetch("/api/chat", {
+      const response = await fetch("http://10.20.2.186:8000/chat", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          messages: [...messages, userMessage].map((msg) => ({
-            role: msg.role,
-            content:
-              msg.role === "user" && selectedFloat
-                ? messageToSend
-                : msg.content,
-          })),
-        }),
+        body: JSON.stringify({ query }),
       });
 
       if (!response.ok) {
         throw new Error("Failed to get response");
       }
-      console.log(response);
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error("No response body");
-      }
 
-      // Create assistant message
+      const data = await response.json();
+
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content: "",
+        content: data.response || "",
+        response: data.response,
+        data: data.data,
+        visualization: data.visualization,
+        reasons: data.reasons,
+        tools_called: data.tools_called,
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-
-      // Read streaming response
-      const decoder = new TextDecoder();
-      let done = false;
-
-      while (!done) {
-        const { value, done: readerDone } = await reader.read();
-        done = readerDone;
-
-        if (value) {
-          const chunk = decoder.decode(value, { stream: true });
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMessage.id
-                ? { ...msg, content: msg.content + chunk }
-                : msg
-            )
-          );
-        }
-      }
-    } catch (error) {
-      console.error("Chat error:", error);
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
@@ -161,6 +166,156 @@ User question: ${input}`;
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInput(e.target.value);
   };
+
+  // Render Recharts visualization based on the name
+  function renderRecharts(visualization?: string, data?: any) {
+    if (!visualization || !Array.isArray(data) || data.length === 0)
+      return null;
+
+    // If data is just an array of numbers, convert to [{x: 1, y: value}, ...]
+    let chartData: { x: number; y: number }[] = [];
+    if (typeof data[0] === "number") {
+      chartData = data.map((y, idx) => ({ x: idx + 1, y }));
+    } else if (typeof data[0] === "object") {
+      chartData = data;
+    }
+
+    switch (visualization) {
+      case "LineChart":
+        return (
+          <div className="w-full h-72 mt-4">
+            <ResponsiveContainer>
+              <LineChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="x" />
+                <YAxis
+                  domain={[
+                    (dataMin: number) => Math.floor(dataMin * 100) / 100 - 0.01,
+                    (dataMax: number) => Math.ceil(dataMax * 100) / 100 + 0.01,
+                  ]}
+                />
+                <Tooltip />
+                <Legend />
+                <Line
+                  type="monotone"
+                  dataKey="y"
+                  stroke="#8884d8"
+                  activeDot={{ r: 8 }}
+                  name="Value"
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      case "BarChart":
+        return (
+          <div className="w-full h-72 mt-4">
+            <ResponsiveContainer>
+              <BarChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="x" />
+                <YAxis />
+                <Tooltip />
+                <Legend />
+                <Bar dataKey="y" fill="#82ca9d" name="Value" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      case "PieChart":
+        return (
+          <div className="w-full h-72 mt-4 flex justify-center items-center">
+            <ResponsiveContainer width="60%" height="100%">
+              <PieChart>
+                <Pie
+                  data={chartData}
+                  dataKey="y"
+                  nameKey="x"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius={80}
+                  fill="#8884d8"
+                  label
+                >
+                  {chartData.map((entry, idx) => (
+                    <Cell
+                      key={`cell-${idx}`}
+                      fill={
+                        ["#8884d8", "#82ca9d", "#ffc658", "#ff8042"][idx % 4]
+                      }
+                    />
+                  ))}
+                </Pie>
+                <Tooltip />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      case "AreaChart":
+        return (
+          <div className="w-full h-72 mt-4">
+            <ResponsiveContainer>
+              <AreaChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="x" />
+                <YAxis />
+                <Tooltip />
+                <Area
+                  type="monotone"
+                  dataKey="y"
+                  stroke="#8884d8"
+                  fill="#8884d8"
+                  name="Value"
+                />
+                <Legend />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      case "RadarChart":
+        return (
+          <div className="w-full h-72 mt-4 flex justify-center items-center">
+            <ResponsiveContainer width="60%" height="100%">
+              <RadarChart data={chartData}>
+                <PolarGrid />
+                <PolarAngleAxis dataKey="x" />
+                <PolarRadiusAxis />
+                <Radar
+                  name="Value"
+                  dataKey="y"
+                  stroke="#8884d8"
+                  fill="#8884d8"
+                  fillOpacity={0.6}
+                />
+                <Legend />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      case "ScatterChart":
+        return (
+          <div className="w-full h-72 mt-4">
+            <ResponsiveContainer>
+              <ScatterChart>
+                <CartesianGrid />
+                <XAxis dataKey="x" name="x" />
+                <YAxis dataKey="y" name="y" />
+                <Tooltip cursor={{ strokeDasharray: "3 3" }} />
+                <Legend />
+                <Scatter name="Value" data={chartData} fill="#8884d8" />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+        );
+      default:
+        return (
+          <div className="text-xs text-gray-500 mt-2">
+            Visualization: {visualization} (not supported)
+          </div>
+        );
+    }
+  }
 
   return (
     <Card className="h-full flex flex-col shadow-xl border-0 bg-white/80 backdrop-blur-sm p-0">
@@ -268,7 +423,50 @@ User question: ${input}`;
                   )}
                 >
                   {message.role === "assistant" ? (
-                    <ReactMarkdown>{message.content}</ReactMarkdown>
+                    <>
+                      <ReactMarkdown>
+                        {message.response || message.content}
+                      </ReactMarkdown>
+                      {renderRecharts(message.visualization, message.data)}
+                      {message.reasons && (
+                        <div className="mt-2 text-xs text-gray-500">
+                          <strong>Reasoning:</strong> {message.reasons}
+                        </div>
+                      )}
+                      {message.tools_called &&
+                        message.tools_called.length > 0 && (
+                          <div className="mt-2 text-xs text-gray-500">
+                            <strong>Tools Used:</strong>
+                            <ul className="list-disc ml-4">
+                              {message.tools_called.map((tool, idx) => (
+                                <li key={idx}>
+                                  <span className="font-semibold">
+                                    {tool.name}
+                                  </span>
+                                  {tool.input && (
+                                    <>
+                                      {" "}
+                                      <span className="text-gray-400">
+                                        input:
+                                      </span>{" "}
+                                      {tool.input}
+                                    </>
+                                  )}
+                                  {tool.output && (
+                                    <>
+                                      {" "}
+                                      <span className="text-gray-400">
+                                        output:
+                                      </span>{" "}
+                                      {tool.output}
+                                    </>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                    </>
                   ) : (
                     message.content
                   )}
